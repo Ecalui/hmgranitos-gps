@@ -112,3 +112,23 @@ self.addEventListener('fetch', e => {
 - Credenciais antigas do código (`hmgranitos2026`/`gps123456`) foram removidas;
   se o HTML antigo esteve público, considera-as comprometidas.
 - Faz backup regularmente (botão da app e/ou exportar tudo no `migrar.html`).
+
+
+---
+
+## Problemas conhecidos
+
+**"Erro de sync · N por enviar" e o dashboard a 0** — o localStorage do browser tem um limite (~5 M de caracteres).
+Com mais de ~10 000 viagens, a versão inicial do `sync.js` ultrapassava-o. A versão actual guarda os conjuntos
+grandes num formato compacto (cabem ~30 000 viagens). Se um dia se aproximar desse limite, o passo seguinte é
+mudar o armazenamento local para IndexedDB.
+
+**Apareceu "Vai apagar N registos no servidor"** — se NÃO apagaste nada de propósito, carrega em **Cancelar**.
+
+**Clicar no indicador vermelho** mostra a mensagem exacta do erro.
+
+**Nunca uses "Limpar dados do site" num dispositivo com alterações por enviar** (apaga o localStorage).
+
+**Instalar a app / offline** — `sw.js` + `manifest.webmanifest` + ícones têm de estar na RAIZ do repositório (ao lado do `index.html`).
+O botão "Instalar" não aparece em janelas anónimas. No iPhone: Safari → Partilhar → Adicionar ao ecrã principal.
+Para forçar todos os dispositivos a renovar a cache, muda `VERSION` no `sw.js`.
