@@ -4,7 +4,7 @@
    - Bibliotecas/fontes externas: cache primeiro, actualiza em segundo plano.
    - Supabase (API/login): NUNCA é interceptado.
    Para forçar todos os dispositivos a renovar a cache, muda VERSION. */
-const VERSION = 'hm-v1';
+const VERSION = 'hm-v2';
 const CORE_CACHE = VERSION + '-core';
 const EXT_CACHE = VERSION + '-ext';
 const NET_TIMEOUT = 3000;
@@ -29,7 +29,8 @@ self.addEventListener('install', function (e) {
 self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k.indexOf(VERSION) !== 0; })
+      // só apaga caches NOSSAS e antigas ("hm-…"); a cache é partilhada por todas as apps do mesmo endereço
+      return Promise.all(keys.filter(function (k) { return k.indexOf('hm-') === 0 && k.indexOf(VERSION + '-') !== 0; })
         .map(function (k) { return caches.delete(k); }));
     }).then(function () { return self.clients.claim(); })
   );
