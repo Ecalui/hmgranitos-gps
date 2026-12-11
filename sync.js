@@ -17,17 +17,72 @@
   var CHUNK = 300, PAGE = 1000;
   var INIT_KEY = 'HM_SYNC_INIT', AUTH_FLAG = 'HM_AUTH_OK';
 
-  function rawSet(k, v) { _setItem.call(LS, k, v); }
+  var _getItem = Storage.prototype.getItem;
   function parse(s, d) { try { var v = JSON.parse(s); return v == null ? d : v; } catch (e) { return d; } }
+
+  /* ---------- armazenamento compacto ----------
+     O localStorage só aguenta ~5 milhões de caracteres. Com milhares de viagens, o JSON normal
+     não cabe. Os conjuntos grandes são guardados em formato "por colunas" com dicionário
+     (motorista, viatura, rota… repetem-se muito). É transparente: a app continua a ler/gravar
+     o JSON normal, o getItem/setItem abaixo convertem. */
+  var PACK_MIN = 150000, PACK_TAG = 'HMP1:', ABSENT = '\u0001absent';
+  function isPlain(o) { return o && typeof o === 'object' && !Array.isArray(o); }
+  function pack(arr) {
+    var n = arr.length, keys = [], seen = {}, i, j;
+    for (i = 0; i < n; i++) { if (!isPlain(arr[i])) return null; for (var k in arr[i]) if (!seen[k]) { seen[k] = 1; keys.push(k); } }
+    var cols = {};
+    keys.forEach(function (k) {
+      var map = new Map(), dict = [], idx = new Array(n), r, has, key, v;
+      for (i = 0; i < n; i++) {
+        r = arr[i]; has = Object.prototype.hasOwnProperty.call(r, k); v = r[k];
+        key = has ? JSON.stringify(v) : '\u0000a';
+        j = map.get(key);
+        if (j === undefined) { j = dict.length; map.set(key, j); var m = {}; m[ABSENT] = 1; dict.push(has ? v : m); }
+        idx[i] = j;
+      }
+      cols[k] = (dict.length * 4 > n) ? { v: idx.map(function (x) { return dict[x]; }) } : { d: dict, i: idx };
+    });
+    return PACK_TAG + JSON.stringify({ n: n, k: keys, c: cols });
+  }
+  function unpack(str) {
+    var p = JSON.parse(str.slice(PACK_TAG.length)), out = new Array(p.n), i;
+    for (i = 0; i < p.n; i++) out[i] = {};
+    p.k.forEach(function (k) {
+      var c = p.c[k], v;
+      for (i = 0; i < p.n; i++) {
+        v = c.v ? c.v[i] : c.d[c.i[i]];
+        if (!(v && typeof v === 'object' && v[ABSENT] === 1)) out[i][k] = v;
+      }
+    });
+    return JSON.stringify(out);
+  }
+  var unpackCache = {};
+  function putLS(k, v) {                       // grava (compactando se for grande)
+    if (typeof v === 'string' && v.length > PACK_MIN && v.charAt(0) === '[' && (KEYS_LS[k])) {
+      try { var a = parse(v, null); var pk = Array.isArray(a) && pack(a); if (pk) v = pk; } catch (e) { /* grava normal */ }
+    }
+    _setItem.call(LS, k, v);
+  }
+  function rawSet(k, v) { putLS(k, v); }
+  var KEYS_LS = { HM_LOGISTICA_DB: 1, HM_OFICINA_DB: 1 };
+  Storage.prototype.getItem = function (k) {
+    var v = _getItem.call(this, k);
+    if (this === LS && typeof v === 'string' && v.indexOf(PACK_TAG) === 0) {
+      var c = unpackCache[k];
+      if (c && c.src === v) return c.plain;
+      var plain = unpack(v); unpackCache[k] = { src: v, plain: plain }; return plain;
+    }
+    return v;
+  };
 
   /* ---------- utilitários: assinatura estável de uma linha ---------- */
   function stable(o) {
-    return JSON.stringify(o, function (k, v) {
-      if (v && typeof v === 'object' && !Array.isArray(v)) {
-        return Object.keys(v).sort().reduce(function (a, x) { a[x] = v[x]; return a; }, {});
-      }
-      return v;
-    });
+    var ks = Object.keys(o).sort(), s = '{', v;
+    for (var i = 0; i < ks.length; i++) {
+      v = o[ks[i]];
+      s += ks[i] + ':' + ((v && typeof v === 'object' && !Array.isArray(v)) ? stable(v) : JSON.stringify(v)) + ',';
+    }
+    return s + '}';
   }
   function cyrb53(str) {
     var h1 = 0xdeadbeef, h2 = 0x41c6ce57, ch;
@@ -141,7 +196,16 @@
   function readSnap(ds) { return parse(LS.getItem(snapKey(ds)), {}); }
   function writeSnap(ds, s) { rawSet(snapKey(ds), JSON.stringify(s)); }
 
+  var diffMemo = {};
   function diff(ds) {
+    // memo: se nem os dados nem o snapshot mudaram (mesma string), reaproveita o resultado
+    var raw = _getItem.call(LS, ds.key), sraw = _getItem.call(LS, snapKey(ds)), m = diffMemo[ds.name];
+    if (m && m.raw === raw && m.sraw === sraw) return m.res;
+    var res = diffCalc(ds);
+    diffMemo[ds.name] = { raw: raw, sraw: sraw, res: res };
+    return res;
+  }
+  function diffCalc(ds) {
     var local = ds.read(), snap = readSnap(ds), ups = [], dels = [];
     local.forEach(function (row, id) { var s = sig(row); if (snap[id] !== s) ups.push({ id: id, row: row, s: s }); });
     Object.keys(snap).forEach(function (id) { if (!local.has(id)) dels.push(id); });
@@ -155,7 +219,9 @@
 
   /* ---------- cliente Supabase + sessão ---------- */
   var sb = null, session = null, busy = false, again = false, timer = null, retry = null;
-  var status = { state: 'idle', msg: '' };
+  var status = { state: 'idle', msg: '' }, pendingN = 0, recountTimer = null;
+  function recount() { try { pendingN = pendingCount(); } catch (e) {} render(); }
+  function recountSoon() { clearTimeout(recountTimer); recountTimer = setTimeout(recount, 800); }
 
   function initClient() {
     if (!CFG.url || !CFG.anonKey || /COLOCA/.test(CFG.url + CFG.anonKey)) {
@@ -201,7 +267,7 @@
         if (d.dels.length) {
           var total = Object.keys(snap).length;
           if (d.dels.length >= 20 && d.dels.length > total * 0.5 &&
-              !confirm('Vai apagar ' + d.dels.length + ' registos (' + ds.name + ') no servidor, para todos os dispositivos.\n\nOK = apagar também no servidor.\nCancelar = repor os dados a partir do servidor.')) {
+              !confirm('Vai apagar ' + d.dels.length + ' registos (' + ds.name + ') no servidor, para todos os dispositivos.\n\nSe foste TU que apagaste de propósito: OK.\nSe NÃO apagaste nada (ex.: erro de sincronização): carrega em CANCELAR para repor os dados a partir do servidor.')) {
             writeSnap(ds, snap);
             await applyServer(ds, await fetchAll(ds), true);   // repõe
             snap = readSnap(ds);                               // (o finally grava esta versão)
@@ -251,10 +317,12 @@
       snap[id] = s;
       if (same && (!d.local.has(id) || sig(d.local.get(id)) !== s)) same = false;
     });
-    writeSnap(ds, snap);
-    if (same) return false;
-    ds.write(rows);
-    return true;
+    if (!same) {
+      try { ds.write(rows); }
+      catch (e) { throw new Error('Armazenamento local cheio ao gravar ' + ds.name + ' (' + rows.length + ' registos). ' + (e && e.message || '')); }
+    }
+    writeSnap(ds, snap);            // só depois de os dados locais estarem gravados
+    return !same;
   }
   async function pull() {
     var changed = false;
@@ -289,10 +357,11 @@
     try {
       if (!LS.getItem(INIT_KEY)) await firstSync();
       else { await flush(); await pull(); }
-      setStatus('ok');
+      recount(); setStatus('ok');
     } catch (e) {
+      recount();
       console.warn('[HMSync]', e);
-      setStatus('err', (e && e.message) || String(e));
+      setStatus('err', (e && (e.message || e.details || e.hint)) ? [e.message, e.details, e.hint, e.code].filter(Boolean).join(' | ') : String(e));
       clearTimeout(retry); retry = setTimeout(sync, 30000);
     } finally {
       busy = false;
@@ -303,13 +372,13 @@
 
   // apanha escritas da app nas 4 chaves
   Storage.prototype.setItem = function (k, v) {
-    _setItem.call(this, k, v);
-    if (this === LS && KEYS[k]) { schedule(); setTimeout(render, 50); }
+    if (this === LS && KEYS_LS[k]) putLS(k, v); else _setItem.call(this, k, v);
+    if (this === LS && KEYS[k]) { schedule(); recountSoon(); }
   };
   var _rem = Storage.prototype.removeItem;
   Storage.prototype.removeItem = function (k) {
     _rem.call(this, k);
-    if (this === LS && KEYS[k]) { schedule(); setTimeout(render, 50); }
+    if (this === LS && KEYS[k]) { schedule(); recountSoon(); }
   };
 
   window.addEventListener('online', function () { schedule(500); render(); });
@@ -322,7 +391,7 @@
   function setStatus(state, msg) { status = { state: state, msg: msg || '' }; render(); }
   function render() {
     if (!pill) return;
-    var p = pendingCount(), txt, col;
+    var p = pendingN, txt, col;
     if (!sb) { txt = 'Só local'; col = '#6b7280'; }
     else if (!session) { txt = 'Sem sessão — tocar para entrar'; col = '#f59e0b'; }
     else if (!navigator.onLine) { txt = 'Offline' + (p ? ' · ' + p + ' por enviar' : ''); col = '#f59e0b'; }
@@ -345,9 +414,11 @@
     pill.addEventListener('click', function (e) {
       if (e.target === out) { api.signOut(); return; }
       if (sb && !session && typeof window.HM_showLogin === 'function') window.HM_showLogin();
+      else if (status.state === 'err') { alert('Erro de sincronização:\n\n' + status.msg + '\n\nA tentar de novo…'); schedule(0); }
       else schedule(0);
     });
     document.body.appendChild(pill);
+    recountSoon();
     render();
   }
 
