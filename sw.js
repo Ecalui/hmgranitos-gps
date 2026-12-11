@@ -4,7 +4,7 @@
    - Bibliotecas/fontes externas: cache primeiro, actualiza em segundo plano.
    - Supabase (API/login): NUNCA é interceptado.
    Para forçar todos os dispositivos a renovar a cache, muda VERSION. */
-const VERSION = 'hm-v2';
+const VERSION = 'hm-v3';
 const CORE_CACHE = VERSION + '-core';
 const EXT_CACHE = VERSION + '-ext';
 const NET_TIMEOUT = 3000;
