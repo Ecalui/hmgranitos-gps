@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HMGRANITOS · Migrar dados locais</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#0d0f12;color:#e5e7eb;max-width:560px;margin:30px auto;padding:0 18px;line-height:1.5}
+  h1{font-size:20px} h2{font-size:15px;margin-top:28px;color:#e8c547}
+  .box{background:#1c2029;border:1px solid #2a2f3a;border-radius:10px;padding:14px 16px;margin:10px 0}
+  button,label.btn{background:#e8c547;color:#111;border:0;border-radius:8px;padding:10px 16px;font-weight:600;cursor:pointer;display:inline-block}
+  input[type=file]{display:none} code{background:#0d0f12;padding:1px 6px;border-radius:4px}
+  #msg{margin-top:14px;font-weight:600} .muted{color:#9ca3af;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Migrar dados locais</h1>
+<p class="muted">Os dados da app vivem no <b>localStorage deste domínio</b>. Para os levar para o site novo,
+exporta no sítio onde estão hoje e importa no site novo.</p>
+
+<h2>1 · Exportar (no sítio onde a app tem os dados hoje)</h2>
+<div class="box">
+  Abre esta página a partir do <b>mesmo endereço/pasta</b> onde usas a app actual
+  (se usas o ficheiro .html no PC, põe este <code>migrar.html</code> na mesma pasta).
+  <p id="count" class="muted"></p>
+  <button onclick="exportAll()">⬇ Exportar tudo (HM_tudo.json)</button>
+</div>
+
+<h2>2 · Importar (no site novo, no GitHub Pages)</h2>
+<div class="box">
+  Abre <code>…/migrar.html</code> no site novo e escolhe o ficheiro.
+  Depois abre a app, entra com o teu email e a sincronização envia tudo para o Supabase.
+  <p><label class="btn">⬆ Importar HM_tudo.json<input type="file" accept=".json" onchange="importAll(event)"></label></p>
+</div>
+<div id="msg"></div>
+
+<script>
+var KEYS=['HM_LOGISTICA_DB','HM_OFICINA_DB','HM_CUSTOM_ROUTES','HM_BLOCK_ADJUSTMENTS'];
+function n(k){try{var v=JSON.parse(localStorage.getItem(k));return Array.isArray(v)?v.length:(v?Object.keys(v).length:0);}catch(e){return 0;}}
+document.getElementById('count').textContent='Neste endereço: '+n(KEYS[0])+' viagens · '+n(KEYS[1])+' registos de oficina · '+n(KEYS[2])+' rotas · '+n(KEYS[3])+' ajustes.';
+function msg(t,ok){var m=document.getElementById('msg');m.textContent=t;m.style.color=ok?'#4ade80':'#f87171';}
+function exportAll(){
+  var o={_hm:1,date:new Date().toISOString()};
+  KEYS.forEach(function(k){o[k]=localStorage.getItem(k);});
+  if(!o[KEYS[0]]&&!o[KEYS[1]]){msg('Não há dados neste endereço.',false);return;}
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));
+  a.download='HM_tudo_'+new Date().toISOString().slice(0,10)+'.json';a.click();
+  msg('Exportado.',true);
+}
+function importAll(e){
+  var f=e.target.files[0];if(!f)return;
+  var r=new FileReader();
+  r.onload=function(x){
+    try{
+      var o=JSON.parse(x.target.result);if(!o._hm)throw new Error('formato');
+      if(n(KEYS[0])+n(KEYS[1])>0&&!confirm('Este endereço já tem dados locais. Substituir?'))return;
+      KEYS.forEach(function(k){if(o[k]!=null)localStorage.setItem(k,o[k]);});
+      msg('Importado: '+n(KEYS[0])+' viagens, '+n(KEYS[1])+' oficina. A abrir a app…',true);
+      setTimeout(function(){location.href='index.html';},1500);
+    }catch(err){msg('Ficheiro inválido.',false);}
+  };
+  r.readAsText(f);
+}
+</script>
+</body>
+</html>
