@@ -4,20 +4,33 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>HMGRANITOS v20 | Fleet Management</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script defer src="vendor/jspdf.umd.min.js"></script>
+<script defer src="vendor/jspdf.plugin.autotable.min.js"></script>
+<script defer src="vendor/xlsx.full.min.js"></script>
 <!-- PWA: ajusta os nomes se os teus ficheiros tiverem outro nome -->
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon-180.png">
 <meta name="theme-color" content="#0d0f12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="HM GPS">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <!-- Supabase + sincronização offline-first -->
 <script src="vendor/supabase.js"></script>
 <script src="supabase-config.js"></script>
 <script>function hmUuid(){if(window.crypto&&crypto.randomUUID)return crypto.randomUUID();return'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,function(c){var r=Math.random()*16|0;return(c==='x'?r:(r&3|8)).toString(16);});}</script>
 <script src="sync.js"></script>
-<script>if('serviceWorker' in navigator)window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(e){console.warn('SW',e);});});</script>
+<script>if('serviceWorker' in navigator)window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(e){console.warn('SW',e);});});
+(function(){var dp=null,btn=null;
+window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();dp=e;
+  if(btn)return;btn=document.createElement('button');btn.textContent='\u{1F4F2} Instalar app';
+  btn.style.cssText='position:fixed;left:10px;bottom:46px;z-index:1500;padding:7px 13px;border-radius:20px;border:1px solid #e8c547;background:#e8c547;color:#111;font:600 12px system-ui,sans-serif;cursor:pointer';
+  btn.onclick=function(){dp.prompt();dp.userChoice.then(function(){btn.remove();btn=null;dp=null;});};
+  document.body.appendChild(btn);});
+window.addEventListener('appinstalled',function(){if(btn){btn.remove();btn=null;}});})();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -173,6 +186,7 @@ tbody tr:last-child td{border-bottom:none}
 .login-btn{width:100%;padding:13px;border-radius:8px;border:none;background:var(--accent);color:#0d0f12;font-weight:700;font-size:14px;cursor:pointer;font-family:'DM Sans',sans-serif;letter-spacing:.5px;transition:background .15s}
 .login-btn:hover{background:#f0cd50}
 .login-btn:active{transform:scale(.98)}
+.logout-btn{margin-top:4px;background:transparent;border:1px solid var(--border);color:var(--muted2);border-radius:6px;padding:3px 10px;font-size:10px;font-family:'DM Mono',monospace;letter-spacing:1px;cursor:pointer;transition:all .15s}.logout-btn:hover{border-color:var(--danger);color:#f87171}
 #appShell{display:none}
 #appShell.unlocked{display:block}
 </style>
@@ -193,7 +207,7 @@ tbody tr:last-child td{border-bottom:none}
 <div id="appShell">
 <header>
   <div class="logo"><div class="logo-dot"></div>HMGRANITOS<span style="font-size:12px;font-weight:300;color:var(--muted);letter-spacing:1px;font-family:'DM Sans',sans-serif">GPS</span></div>
-  <div class="header-meta"><div id="clock-date">—</div><div style="color:var(--accent);font-size:10px">FLEET MANAGEMENT v20</div></div>
+  <div class="header-meta"><div id="clock-date">—</div><div style="color:var(--accent);font-size:10px">FLEET MANAGEMENT v20</div><button type="button" class="logout-btn" id="logoutBtn" title="Terminar sessão">⎋ SAIR</button></div>
 </header>
 <nav>
   <button class="nav-tab active" onclick="switchTab('tab-dash',this)">Dashboard</button>
@@ -1820,7 +1834,17 @@ window.HM_onRemoteData=function(){
     shell.classList.add('unlocked');
     if(!hmStarted){hmStarted=true;initApp();}
   }
-  function showLogin(){overlay.classList.remove('hidden');setTimeout(function(){userInp.focus();},50);}
+  function showLogin(){shell.classList.remove('unlocked');overlay.classList.remove('hidden');passInp.value='';setTimeout(function(){userInp.focus();},50);}
+  function logout(){
+    if(window.HMSync&&typeof HMSync.signOut==='function'){
+      /* o signOut() já avisa se há alterações por enviar; o ecrã de login aparece pelo evento hm:signedout */
+      var pend=0;try{pend=HMSync.pending();}catch(e){}
+      if(!pend&&!confirm('Terminar a sessão?'))return;
+      HMSync.signOut();
+    }else{showLogin();}
+  }
+  document.getElementById('logoutBtn').addEventListener('click',logout);
+  window.HM_logout=logout;
   window.HM_showLogin=showLogin;
   window.addEventListener('hm:signedout',showLogin);
   /* offline-first: se já houve login neste dispositivo, abre logo (sem rede) */
